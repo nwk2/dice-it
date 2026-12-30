@@ -12,8 +12,8 @@ const store = {
   set(k, v) { try { localStorage.setItem(k, v); } catch { /* private mode: game still works until the tab closes */ } },
 };
 const newKey = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, '0')).join('');
-const secret = store.get('lno-key') || newKey();
-store.set('lno-key', secret);
+const secret = store.get('dice-it-key') || newKey();
+store.set('dice-it-key', secret);
 
 let S = null, me = null, code = null, ws = null, watching = false, clock = 0;
 let busy = false, waiting = null, lastEvent = 0, whole = false, screen = '', cardKey = '', sheetName = '';
@@ -176,7 +176,7 @@ function joinScreen() {
   joinPick = null;
   app.innerHTML = `<div class="page"><form class="col" id="joinform">
     <h1 style="font-size:44px">Join game ${esc(code)}</h1>
-    <div><label for="name">Your name</label><input type="text" id="name" maxlength="14" autocomplete="off" value="${esc(store.get('lno-name') || '')}"></div>
+    <div><label for="name">Your name</label><input type="text" id="name" maxlength="14" autocomplete="off" value="${esc(store.get('dice-it-name') || '')}"></div>
     <div><p style="margin-bottom:6px">Pick your token</p><div class="pick" id="pick"></div></div>
     <button class="btn hot">Join the game</button>
     <button type="button" class="link" id="watch">Just show the board on this screen</button>
@@ -184,7 +184,7 @@ function joinScreen() {
   $('#joinform').onsubmit = (e) => {
     e.preventDefault();
     const name = $('#name').value.trim();
-    store.set('lno-name', name);
+    store.set('dice-it-name', name);
     send({ t: 'join', name, token: joinPick });
   };
   $('#watch').onclick = () => { watching = true; render(); };
