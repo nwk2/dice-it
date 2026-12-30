@@ -1,0 +1,25 @@
+# dice-it
+
+A live party board game for a bride's last night out. Everyone plays from their own phone.
+
+- `public/` is the website the phones load. The 60 squares are in `public/tiles.js`.
+- `src/game.js` holds the rules. `src/index.js` is the Worker, plus one Durable Object per game room.
+
+## Run it
+
+    npm install
+    npm run dev       # http://localhost:8787
+    npm test
+
+## Cloudflare
+
+`npm run deploy` publishes it. `wrangler.jsonc` declares everything it needs:
+
+- a Worker with static assets from `public/`
+- a Durable Object binding `ROOMS` to the class `Room`, created through `new_sqlite_classes` (the kind the free plan allows)
+
+There are no secrets, databases or other bindings. Rooms delete themselves 48 hours after the last connection.
+
+## Credits
+
+Londrina Solid and Patrick Hand (SIL Open Font License). QR codes by qrcode-generator (MIT).
