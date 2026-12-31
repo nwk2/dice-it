@@ -1,7 +1,7 @@
 import { TYPES, CARDS, SHAPES, SIZES, TOKENS, fill, swapWith } from './cards.js';
 import { doodle, tokenHTML } from './art.js';
 import qrcode from './qrcode.js';
-import { LocalSocket, savedGame, newLocalGame } from './local.js';
+import { LocalSocket, savedGame, newLocalGame, startTv, stopTv } from './local.js';
 
 const $ = (q, el = document) => el.querySelector(q);
 const app = $('#app'), card = $('#card'), sheet = $('#sheet'), noticeEl = $('#notice'), diceEl = $('#dice'), toastEl = $('#toast');
@@ -21,7 +21,8 @@ let busy = false, waiting = null, lastEvent = 0, lastNotice = 0, lastFlash = 0, 
 let shown = {}; // where each token is drawn right now
 let joinPick = null;
 const ONE = 'ONE'; // the "code" for a game played on this one phone
-let holder = null; // one phone: who said they have it
+// S.one: a one-phone game. S.tv: this screen is a TV showing one, so it only watches.
+const inHand = () => !!S?.one && !S.tv;
 
 /* ---------- Connection ---------- */
 let retry = 0, lastHeard = 0, retryTimer;
@@ -60,7 +61,7 @@ async function keepAwake() { try { await navigator.wakeLock?.request('screen'); 
 
 const setUrl = (path) => history.replaceState(null, '', path);
 function enter(c) {
-  code = c; watching = false; S = null; lastEvent = 0; holder = null;
+  code = c; watching = false; S = null; lastEvent = 0; whole = false;
   setUrl(c === ONE ? '/?one' : `/?g=${c}`);
   connect(); render();
 }
@@ -73,6 +74,7 @@ function leave(msg) {
 
 /* ---------- State and animation ---------- */
 function receive(m) {
+  if (S?.tv && noticeEl.open) closeNotice(); // the phone has moved on, so the TV does too
   if (busy) { waiting = m; return; }
   apply(m);
 }
@@ -125,8 +127,8 @@ const standings = () => [...S.players].sort((a, b) => (a.place || 99) - (b.place
 const cur = () => S.players[S.turn];
 const player = (id) => S?.players.find((p) => p.id === id);
 const index = (p) => TOKENS.indexOf(p.token);
-const myTurn = () => S?.phase === 'play' && (S.one || (me && cur()?.id === me.id));
-const isHost = () => S?.one || (me && (me.id === S.hostId || !player(S.hostId)?.online));
+const myTurn = () => S?.phase === 'play' && (inHand() || (me && cur()?.id === me.id));
+const isHost = () => inHand() || (me && (me.id === S.hostId || !player(S.hostId)?.online));
 const token = (p, cls) => tokenHTML(p.token, index(p), cls);
 const title = () => { const b = player(S?.brideId); return b ? `${b.name}’s Dice-It` : 'Dice-It'; };
 
@@ -174,6 +176,8 @@ function render() {
   const want = !code ? 'home' : !S ? 'loading' : S.phase !== 'lobby' && inside ? 'game' : inside ? 'lobby' : 'join';
   const changed = want !== screen;
   screen = want;
+  if (changed && want === 'game' && S.tv) whole = true;
+  document.body.classList.toggle('tv', !!(S?.tv || (watching && !me)));
   if (want !== 'game') { closeCard(); }
   document.title = title();
   if (want === 'home') home();
@@ -278,15 +282,23 @@ const seg = (label, key, options, on) => `<div><p class="opt">${label}</p><div c
   `<button class="btn" data-do="set" data-k="${key}" data-v="${v}" aria-pressed="${String(S[key]) === String(v)}" ${on ? '' : 'disabled'}>${a}${b ? `<small>${b}</small>` : ''}</button>`).join('')}</div></div>`;
 // Rough number of turns for everyone to finish
 const turns = () => Math.round((S.players.length * ((S.size - 1) / (3.5 * S.dice) + 0.5)) / 5) * 5;
+const tvButton = () => (!inHand() ? '' : `<button class="btn" data-do="tv">${!S.cast ? 'Show the board on a TV' : S.cast.tvs ? 'TV connected' : `TV code: ${esc(S.cast.code)}`}</button>`);
+async function openTvSheet() {
+  if (!S.cast) {
+    try { await startTv(); } catch { return toast('Couldn’t set up the TV. That part needs signal.'); }
+  }
+  openSheet('tv');
+}
 function lobby() {
   const top = $('.page')?.scrollTop || 0, host = isHost(), n = S.players.length, keep = $('#addname')?.value;
   const why = n < 2 ? (S.one ? 'Add at least 2 players' : 'Waiting for one more player') : !player(S.brideId) ? 'Choose the bride to start' : '';
   app.innerHTML = `<div class="page"><div class="col">
     <h1 style="font-size:44px;overflow-wrap:anywhere">${esc(title())}</h1>
-    ${S.one ? `<p>Add everyone in the order they’re sitting. The phone goes round that way.</p>${addForm()}` : invite()}
+    ${S.tv ? '' : S.one ? `<p>Add everyone in the order they’re sitting. The phone goes round that way.</p>${addForm()}` : invite()}
     <div><p>${n} ${n === 1 ? 'player' : 'players'}${host && !S.brideId ? '. Who’s the bride?' : ''}</p>
     ${folk((p) => brideTag(p, host) + (host && p !== me ? `<button class="link" data-do="remove" data-id="${p.id}" aria-label="Remove ${esc(p.name)}">Remove</button>` : ''))}</div>
     ${host ? '' : '<p>The host chooses these:</p>'}
+    ${tvButton()}
     ${seg('How many squares?', 'size', SIZES.map((z, i) => [z, z, ['Short', 'Medium', 'Long'][i]]), host)}
     ${seg('How many dice?', 'dice', [[1, 'One die'], [2, 'Two dice']], host)}
     ${seg('How many sips?', 'pour', [['regular', 'Regular', 'Mostly 2 sips'], ['light', 'Light', 'Mostly 1 sip']], host)}
@@ -294,7 +306,7 @@ function lobby() {
     <p>That’s about ${turns()} turns before everyone’s home.</p>
     ${host ? `<button class="btn hot" data-do="start" ${why ? 'disabled' : ''}>${why || 'Start the game'}</button>` : `<p style="text-align:center">${me ? 'You’re in. The' : 'The'} host will start the game.</p>`}
   </div></div>`;
-  if (S.one) bindAdd(keep);
+  if (inHand()) bindAdd(keep);
   $('.page').scrollTop = top;
 }
 
@@ -392,7 +404,7 @@ function drawGame() {
   drawGame.key = turnKey;
   drawCrew(); drawDock(); drawCard();
 }
-const bouquets = () => S.players.filter((p) => p.bouquet && (S.one || p === me));
+const bouquets = () => S.players.filter((p) => p.bouquet && (inHand() || p === me));
 const badges = (p) => (p.bouquet ? `<i title="Has the bouquet">${doodle('bouquet')}</i>` : '') + (S.sisters?.includes(p.id) ? `<i title="Sip sister">${doodle('sisters')}</i>` : '');
 function drawCrew() {
   const el = $('.crew'), x = el.scrollLeft, c = S.phase === 'play' ? cur() : null;
@@ -449,7 +461,7 @@ const PLAY = {
     return { mid: `<p class="big count" id="count">${elapsed() > 3000 ? 'Point!' : ''}</p>`, foot: c.mine && elapsed() > 3000 ? btn('done', 'Done') : '' };
   },
   bomb(c) {
-    if (S.one && c.boom) return { mid: `<p class="big count boom">Pffffft!</p><p class="result">Whoever’s holding this phone takes ${c.two}!</p>`, foot: btn('done', 'Done') };
+    if (S.one && c.boom) return { mid: `<p class="big count boom">Pffffft!</p><p class="result">Whoever’s holding ${S.tv ? 'the' : 'this'} phone takes ${c.two}!</p>`, foot: btn('done', 'Done') };
     if (S.one && c.lit) return { mid: `<div class="fuse">${doodle('bomb')}</div><p class="result">Say one, then pass the phone!</p>` };
     if (c.boom) return { mid: `<p class="big count boom">Pffffft!</p><p class="result">${c.holder === me?.id ? 'It blew up on you' : `It blew up on ${name(c.holder)}`}. Take ${c.two}!</p>`, foot: c.mine ? btn('done', 'Done') : '' };
     if (!c.lit) return { mid: c.mine ? btn('light', 'Light the fuse') : `<p>The bomb starts with ${name(cur().id)}.</p>` };
@@ -479,7 +491,7 @@ const PLAY = {
       if (elapsed() <= 3000) return { mid: '<p class="big count" id="count"></p>' };
       const w = local.wrong ??= new Set();
       return {
-        mid: `<p class="note">${bride} gives the real answer. Tap who got it wrong:</p><div class="chips">${guests.map((p) => `<button data-do="wrong" data-id="${p.id}" aria-pressed="${w.has(p.id)}">${token(p)}<span>${esc(p.name)}</span></button>`).join('')}</div>`,
+        mid: `<p class="note">${bride} gives the real answer${S.tv ? '.' : '. Tap who got it wrong:'}</p><div class="chips">${guests.map((p) => `<button data-do="wrong" data-id="${p.id}" aria-pressed="${w.has(p.id)}">${token(p)}<span>${esc(p.name)}</span></button>`).join('')}</div>`,
         foot: btn('marks', w.size ? `${w.size} got it wrong` : 'Everyone got it right'),
       };
     }
@@ -524,7 +536,7 @@ const PLAY = {
     return { mid: o && !c.mine ? `<p class="note">${name(cur().id)} swaps with ${name(o.id)}.</p>` : '', foot: c.mine ? btn('twist', label) : '' };
   },
   spin(c) {
-    if (!c.mine) return { mid: `<p class="note">Gather round ${name(cur().id)}’s phone. The bottle spins there.</p>` };
+    if (!c.mine) return { mid: `<p class="note">Gather round ${S.tv ? 'the' : `${name(cur().id)}’s`} phone. The bottle spins there.</p>` };
     if (spin.step !== S.stepId) spin = { step: S.stepId, angle: 0, state: '' };
     return {
       mid: `<p class="note" id="spinsay" aria-live="polite">${spinSay()}</p><button class="bottle" data-do="spin" aria-label="Spin the bottle" style="--a:${spin.angle}deg">${BOTTLE}</button>`,
@@ -545,7 +557,7 @@ const PLAY = {
 const nextHands = () => {
   if (!S.one || S.phase !== 'play') return null;
   const wants = S.step === 'roll' || (S.step === 'tile' && S.card?.type === 'rule') ? S.waiting : null;
-  return wants && wants !== holder ? player(wants) : null;
+  return wants && wants !== S.holder ? player(wants) : null;
 };
 function drawCard() {
   const next = nextHands();
@@ -554,6 +566,7 @@ function drawCard() {
     if (key === cardKey) return;
     cardKey = key;
     card.innerHTML = `<div class="face s2 hand">${token(next)}<h2 tabindex="-1" autofocus>Pass to ${esc(next.name)}</h2>${S.step === 'tile' ? '<p class="sub">It’s the bride’s turn to make a rule.</p>' : ''}${btn('got', `I’m ${esc(next.name)}`)}<button class="link" data-do="skip">Not here? Skip this turn</button></div>`;
+    if (S.tv) for (const b of card.querySelectorAll('button')) b.remove();
     if (!card.open) { if (sheet.open) sheet.close(); card.showModal(); }
     return;
   }
@@ -597,6 +610,7 @@ function drawCard() {
   }
   const y = card.scrollTop;
   card.innerHTML = html;
+  if (S.tv) for (const b of card.querySelectorAll('button')) b.remove(); // a TV only shows
   if ($('#rule')) {
     if (typed) $('#rule').value = typed;
     if (focus === 'rule') $('#rule').focus();
@@ -653,12 +667,12 @@ export function raspberry(ctx, secs = 1.5) {
 }
 const noise = (make) => { if (audio?.state === 'running') make(audio); };
 function bombSound() {
-  const c = S?.card, holding = c?.lit && (S.one || c.holder === me?.id);
-  if (c?.boom && boomed !== S.stepId) { boomed = S.stepId; if (S.one || c.holder === me?.id) { noise(raspberry); navigator.vibrate?.([300, 80, 300]); } }
+  const c = S?.card, holding = c?.lit && (inHand() || c.holder === me?.id);
+  if (c?.boom && boomed !== S.stepId) { boomed = S.stepId; if (inHand() || c.holder === me?.id) { noise(raspberry); navigator.vibrate?.([300, 80, 300]); } }
   if (!holding) { clearTimeout(ticker); ticker = null; return; }
   if (ticker) return;
   const beat = () => {
-    if (!(S?.card?.lit && (S.one || S.card.holder === me?.id))) { ticker = null; return; }
+    if (!(S?.card?.lit && (inHand() || S.card.holder === me?.id))) { ticker = null; return; }
     noise(tickSound);
     ticker = setTimeout(beat, Math.max(160, 800 - elapsed() / 60)); // speeds up with time, without giving away the fuse
   };
@@ -722,11 +736,15 @@ function openSheet(which) {
   const y = sheet.scrollTop;
   if (which === 'rules') sheet.innerHTML = `<h2>House rules</h2>${S.rules.length ? `<ul class="folk">${S.rules.map((r) => `<li><span></span><span>${esc(r.text)}<small>By ${esc(r.by)}. ${r.turns} ${r.turns === 1 ? 'turn' : 'turns'} left</small></span>${host ? `<button class="link" data-do="unrule" data-id="${r.id}">Remove</button>` : ''}</li>`).join('')}</ul>` : '<p>None right now. Land on a Rule square to make one.</p>'}<button class="btn" data-do="closesheet">Close</button>`;
   else if (which === 'menu') sheet.innerHTML = `<h2>Players</h2>${folk((p) => brideTag(p, host) + (host && p !== me ? `<button class="link" data-do="askremove" data-id="${p.id}">Remove</button>` : ''))}
-    ${!S.one ? `<p>Late arrivals can still join:</p>${invite()}` : S.phase === 'play' ? '<div class="acts" style="margin-bottom:10px"><button class="btn" data-do="add">Add a player</button></div>' : ''}
-    <div class="acts">${host && S.phase === 'play' && (S.one || S.waiting !== me?.id) ? `<button class="btn" data-do="askskip">Skip ${esc(cur()?.name)}’s turn</button>` : ''}${host && S.phase === 'play' ? '<button class="btn" data-do="askend">End the game</button>' : ''}${host ? '<button class="btn" data-do="askagain">Restart the game</button>' : ''}${S.one ? '<button class="btn" data-do="leave">Leave for now (it’s saved)</button>' : ''}${me || S.one ? '' : '<button class="btn" data-do="joinnow">Join as a player</button>'}<button class="btn" data-do="closesheet">Close</button></div>`;
+    ${!S.one ? `<p>Late arrivals can still join:</p>${invite()}` : inHand() ? `<div class="acts" style="margin-bottom:10px">${S.phase === 'play' ? '<button class="btn" data-do="add">Add a player</button>' : ''}${tvButton()}</div>` : ''}
+    <div class="acts">${host && S.phase === 'play' && (inHand() || S.waiting !== me?.id) ? `<button class="btn" data-do="askskip">Skip ${esc(cur()?.name)}’s turn</button>` : ''}${host && S.phase === 'play' ? '<button class="btn" data-do="askend">End the game</button>' : ''}${host ? '<button class="btn" data-do="askagain">Restart the game</button>' : ''}${inHand() ? '<button class="btn" data-do="leave">Leave for now (it’s saved)</button>' : S.tv ? '<button class="btn" data-do="leave">Stop watching</button>' : ''}${me || S.one ? '' : '<button class="btn" data-do="joinnow">Join as a player</button>'}<button class="btn" data-do="closesheet">Close</button></div>`;
   else if (which === 'bouquet') {
     if (!bouquets().length) return sheet.close();
     sheet.innerHTML = bouquets().map((from) => `<h2>Throw ${S.one ? `${esc(from.name)}’s` : 'your'} bouquet</h2><p>Been told to drink? Whoever catches it drinks instead.</p><div class="chips">${S.players.filter((p) => p !== from).map((p) => `<button data-do="throw" data-id="${p.id}" data-from="${from.id}">${token(p)}<span>${esc(p.name)}</span></button>`).join('')}</div>`).join('') + '<button class="btn" data-do="closesheet">Keep it</button>';
+  }
+  else if (which === 'tv') {
+    if (!S.cast) return sheet.close();
+    sheet.innerHTML = `<h2>${S.cast.tvs ? 'Your TV is connected' : 'Show the board on a TV'}</h2>${S.cast.tvs ? '<p>Keep playing on this phone. The TV follows along.</p>' : `<ol class="steps"><li>Open the web browser on the TV, or on a laptop plugged into it.</li><li>Go to <b>${esc(location.host)}</b></li><li>Enter this code:</li></ol>`}<p class="big tvcode">${esc(S.cast.code)}</p><p>If your signal drops, keep playing. The TV catches up when it’s back.</p><div class="acts"><button class="btn" data-do="stoptv">Stop showing on the TV</button><button class="btn hot" data-do="closesheet">Back to the game</button></div>`;
   }
   else if (which === 'add') { sheet.innerHTML = `<h2>Add a player</h2><p>They begin at Start and go last in the round.</p>${addForm()}<button class="btn" data-do="closesheet">Cancel</button>`; bindAdd(); }
   else if (which === 'end') { if (S.phase !== 'play') return sheet.close(); sheet.innerHTML = '<h2>End the game now?</h2><p>Everyone sees the final places, then the bride makes her toast.</p><div class="acts"><button class="btn hot" data-do="end">End the game</button><button class="btn" data-do="closesheet">Keep playing</button></div>'; }
@@ -788,7 +806,9 @@ document.addEventListener('click', (e) => {
     case 'pass': return act('pass', { to: id });
     case 'loser': case 'sister': return act(b.dataset.do, { id });
     case 'bouquet': case 'add': return openSheet(b.dataset.do);
-    case 'got': holder = S.waiting; cardKey = ''; card.close(); return render();
+    case 'got': return act('got');
+    case 'tv': return openTvSheet();
+    case 'stoptv': sheet.close(); return stopTv();
     case 'leave': return leave();
     case 'throw': sheet.close(); return act('throw', { id, from: b.dataset.from });
     case 'askskip': return cur() && openSheet('skip:' + cur().id);

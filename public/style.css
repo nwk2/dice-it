@@ -182,3 +182,6 @@ h2:focus{outline:none}
 .way .doodle{width:64px;flex:none}.way b{font:900 25px/1.05 Londrina,Impact,sans-serif;display:block;margin-bottom:4px}
 #addform .pick{margin-top:12px}#addform .row .btn{min-width:92px}
 .hand{padding-block:34px}.hand .token{width:120px;height:120px;border-width:5px}
+.steps{margin:0;padding-left:1.3em;display:grid;gap:6px;overflow-wrap:anywhere}
+.tvcode{font-size:64px;letter-spacing:.08em;text-align:center}
+@media(min-width:900px){.tv #card,.tv #notice{zoom:1.35;max-height:calc((100dvh - 28px)/1.35)}.tv .top h1{font-size:40px;padding-top:4px}.tv .crew button{font-size:20px}.tv .dock .big{font-size:34px}.tv .dock p{font-size:22px}}

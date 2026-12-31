@@ -10,9 +10,11 @@ export default {
   async fetch(req, env) {
     const url = new URL(req.url);
     if (url.pathname === '/api/create' && req.method === 'POST') {
+      const { tv } = await req.json().catch(() => ({})) ?? {};
       for (let i = 0; i < 8; i++) {
         const code = Array.from(crypto.getRandomValues(new Uint8Array(4)), (b) => LETTERS[b % LETTERS.length]).join('');
-        if (await env.ROOMS.getByName(code).create(code)) return json({ code });
+        const made = await env.ROOMS.getByName(code).create(code, tv === true);
+        if (made) return json({ code, key: made.key });
       }
       return json({ error: 'Couldn’t create a game. Try again.' }, 503);
     }
@@ -38,12 +40,13 @@ export class Room extends DurableObject {
     ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair('ping', 'pong'));
   }
 
-  async create(code) {
-    if (this.s) return false;
-    this.s = newGame(code);
+  // A normal room holds a game. A TV room only relays a game that is running on somebody's phone.
+  async create(code, tv) {
+    if (this.s) return null;
+    this.s = tv ? { relay: true, key: crypto.randomUUID(), decks: {}, players: [], last: null, ahead: 0 } : newGame(code);
     this.s.expires = Date.now() + KEEP_MS;
     await this.save();
-    return true;
+    return { key: this.s.key };
   }
 
   async fetch() {
@@ -85,10 +88,11 @@ export class Room extends DurableObject {
   }
 
   async webSocketMessage(ws, raw) {
-    if (!this.s || typeof raw !== 'string' || raw.length > 2000) return;
+    if (!this.s || typeof raw !== 'string' || raw.length > (this.s.relay ? 100000 : 2000)) return;
     let msg;
     try { msg = JSON.parse(raw); } catch { return; }
     if (!msg || typeof msg !== 'object') return;
+    if (this.s.relay) return this.relay(ws, msg);
     const a = ws.deserializeAttachment();
     let error = null;
 
@@ -117,8 +121,30 @@ export class Room extends DurableObject {
     this.broadcast();
   }
 
+  /* TV rooms */
+  async relay(ws, msg) {
+    if (msg.t === 'hello') { ws.serializeAttachment({ tv: true }); this.show([ws]); return this.count(); }
+    if (msg.t !== 'cast' || msg.key !== this.s.key || !msg.game || typeof msg.now !== 'number') return;
+    if (!ws.deserializeAttachment()?.phone) { ws.serializeAttachment({ phone: true }); this.count(); }
+    // Timers use the phone's clock, so remember how far ahead of ours it is
+    Object.assign(this.s, { last: msg.game, ahead: msg.now - Date.now() });
+    await this.save();
+    this.show(this.sockets('tv'));
+  }
+  sockets(kind, except) { return this.ctx.getWebSockets().filter((w) => w !== except && w.readyState === 1 && w.deserializeAttachment()?.[kind]); }
+  show(list) {
+    if (!this.s.last) return;
+    const text = JSON.stringify({ t: 'state', me: null, now: Date.now() + this.s.ahead, game: this.s.last });
+    for (const w of list) { try { w.send(text); } catch { /* already gone */ } }
+  }
+  count(except) {
+    const n = this.sockets('tv', except).length;
+    for (const w of this.sockets('phone', except)) { try { w.send(JSON.stringify({ t: 'tvs', n })); } catch { /* already gone */ } }
+  }
+
   async gone(ws) {
     if (!this.s) return;
+    if (this.s.relay) return this.count(ws);
     const pid = ws.deserializeAttachment()?.pid, online = this.online(ws);
     const p = this.s.players.find((x) => x.id === pid);
     if (p && !online(pid)) {

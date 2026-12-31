@@ -18,6 +18,8 @@ A live party board game for a bride's last night out. Everyone plays from their 
 - a Worker with static assets from `public/`
 - a Durable Object binding `ROOMS` to the class `Room`, created through `new_sqlite_classes` (the kind the free plan allows)
 
+Showing a one-phone game on a TV uses the same Durable Object as a relay.
+
 There are no secrets, databases or other bindings. Rooms delete themselves 48 hours after the last connection.
 
 ## Credits
