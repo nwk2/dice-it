@@ -43,6 +43,14 @@ const D = {
   shades: '<path class="f" d="M3 17h18c1 13-3 17-9 17S2 30 3 17zM27 17h18c1 13-3 17-9 17s-10-4-9-17z"/><path d="M21 20c2-2 4-2 6 0M8 21l5 7M32 21l5 7"/>',
   lips: '<path class="f" d="M3 23c7-4 11-12 16-12 2 0 3 1 5 3 2-2 3-3 5-3 5 0 9 8 16 12-5 9-12 15-21 15S8 32 3 23z"/><path d="M3 23c9 1 12-2 16-1 2 0 3 1 5 1s3-1 5-1c4-1 7 2 16 1"/>',
 };
+Object.assign(D, {
+  tick: '<path class="f" d="M5 25l8-7 8 9L38 6l6 6-22 30z"/>',
+  bomb: '<circle class="f" cx="21" cy="29" r="15"/><path class="f" d="M26 11l10 7-5 6-9-7z"/><path d="M33 13c2-7 7-8 9-4M43 3v4M47 9h-3M46 15l-2-2M12 27c1-4 3-6 6-7"/>',
+  swords: '<path class="f" d="M7 5l25 26-4 4L5 9zM41 5L16 31l4 4L43 9z"/><path d="M34 25L22 39M14 25l12 14M35 34l8 8M13 34l-8 8M26 39l-3 3M22 39l3 3"/>',
+  twist: '<path class="f" d="M4 13h9c5 0 7 3 10 8 4 7 6 7 10 7v-6l12 10-12 10v-6c-8 0-12-3-16-10-3-5-4-6-6-6H4zM4 36h8c3 0 5-1 7-3l-4-6c-1 2-2 2-4 2H4zM33 6l12 9-12 9v-6c-3 0-4 1-6 3l-4-6c3-3 6-4 10-4z"/>',
+  bouquet: '<path class="f" d="M17 27h14l-4 9 5 8H16l5-8z"/><circle class="f" cx="14" cy="19" r="7"/><circle class="f" cx="34" cy="19" r="7"/><circle class="f" cx="24" cy="12" r="8"/><path d="M24 12c2-3 5 1 0 3-5-2-2-6 0-3M14 19h1M34 19h1M18 36h12"/>',
+  sisters: '<circle class="f" cx="17" cy="24" r="12"/><path class="f" d="M31 12a12 12 0 1 1-6 22M25 14a12 12 0 0 1 6-2"/><path d="M23 18c3 4 3 9 0 13"/>',
+});
 export const doodle = (name) => `<svg class="doodle" viewBox="0 0 48 48" aria-hidden="true">${D[name] || D.heart}</svg>`;
 
 // Token colours: off-pink on purpose, so tokens stand out on the board

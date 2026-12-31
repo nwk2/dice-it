@@ -2,7 +2,7 @@
 
 A live party board game for a bride's last night out. Everyone plays from their own phone.
 
-- `public/` is the website the phones load. The 60 squares are in `public/tiles.js`.
+- `public/` is the website the phones load. The square types, all the cards and the board shapes are in `public/cards.js`.
 - `src/game.js` holds the rules. `src/index.js` is the Worker, plus one Durable Object per game room.
 
 ## Run it

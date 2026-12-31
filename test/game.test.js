@@ -1,152 +1,213 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { TILES, TOKENS } from '../public/tiles.js';
-import { newGame, join, act, view, current } from '../src/game.js';
+import { CARDS, MIX, SIZES, TOKENS, fill } from '../public/cards.js';
+import { newGame, join, act, view, current, makeBoard, waitingFor, dropped, SKIP_AFTER } from '../src/game.js';
 
-const setup = (n = 3, dice = 1) => {
-  const s = newGame('TEST', dice);
+const face = (n) => () => (n - 0.5) / 6;
+const setup = (n = 3, set = {}) => {
+  const s = newGame('TEST');
   for (let i = 0; i < n; i++) assert.equal(join(s, 'secret' + i, { name: 'P' + i, token: TOKENS[i] }), null);
+  act(s, 'p1', { t: 'set', ...set });
   act(s, 'p1', { t: 'bride', id: 'p2' });
   assert.equal(act(s, 'p1', { t: 'start' }), null);
   act(s, 'p1', { t: 'done', stepId: s.stepId });
   return s;
 };
-const go = (s, t, rnd) => act(s, current(s).id, { t, stepId: s.stepId }, { rnd });
-const sq = (text) => TILES.find((x) => x.text.startsWith(text)).n;
-const face = (n) => () => (n - 0.5) / 6;
-const place = (s, tile) => { current(s).pos = tile - 1; go(s, 'roll', face(1)); };
+const by = (s, pid, t, more, opts) => act(s, pid, { t, stepId: s.stepId, ...more }, opts);
+const go = (s, t, more, opts) => by(s, current(s).id, t, more, opts);
+// Lands the current player on a square of this type, optionally with one particular card
+const land = (s, type, text, at = 10) => {
+  s.board[at - 1] = type;
+  if (text) { const i = CARDS[type].findIndex((c) => c.text.includes(text)); assert.ok(i >= 0, text); s.decks[type].fresh = [i, ...s.decks[type].fresh.filter((x) => x !== i)]; }
+  current(s).pos = at - 1;
+  go(s, 'roll', {}, { rnd: face(1) });
+  if (text) assert.ok(CARDS[type][s.card.id].text.includes(text));
+};
 
-test('60 squares, with bride’s choice early', () => { assert.equal(TILES.length, 60); assert.equal(sq('Bride’s choice'), 7); });
+test('the PDF’s 157 cards and 16 rules are all here', () => {
+  const n = Object.fromEntries(Object.entries(CARDS).map(([k, v]) => [k, v.length]));
+  assert.deepEqual(n, { truth: 18, dare: 18, never: 16, likely: 16, bomb: 18, trivia: 18, duel: 14, drink: 10, twist: 12, spin: 9, photo: 8, rule: 16 });
+});
 
-test('needs two players', () => {
+test('boards have the agreed mix, no neighbours alike, and the bride’s rule on 7', () => {
+  for (const size of SIZES) for (let i = 0; i < 300; i++) {
+    const b = makeBoard(size), n = {};
+    assert.equal(b.length, size); assert.equal(b[6], 'rule'); assert.equal(b[0], 'start'); assert.equal(b.at(-1), 'finish');
+    b.forEach((t, k) => { assert.notEqual(t, b[k + 1]); if (k && k < size - 1) n[t] = (n[t] || 0) + 1; });
+    assert.deepEqual(n, { ...n, ...MIX[size] });
+  }
+});
+
+test('a bride is needed, and names go into the cards', () => {
   const s = newGame('TEST');
-  join(s, 'a', { name: 'A', token: 'ring' });
-  assert.match(act(s, 'p1', { t: 'start' }), /2 players/);
-  assert.match(join(s, 'b', { name: 'B', token: 'ring' }), /token/);
-  assert.match(join(s, 'b', { name: 'a', token: 'bow' }), /name/);
-  join(s, 'b', { name: 'B', token: 'bow' });
-  assert.match(act(s, 'p2', { t: 'dice', dice: 2 }), /host/);
+  join(s, 'a', { name: 'Mei', token: 'ring' }); join(s, 'b', { name: 'Priya', token: 'bow' });
+  assert.match(act(s, 'p1', { t: 'start' }), /bride/);
+  act(s, 'p1', { t: 'bride', id: 'p2' });
+  assert.equal(fill('{B}’s, {P}, {R}, {2}, {4}', s, { player: 'p1', rival: 'p2' }), 'Priya’s, Mei, Priya, 2 sips, 4 sips');
+  s.pour = 'light';
+  assert.equal(fill('{1} {2} {4}', s), '1 sip 1 sip 2 sips');
+  assert.match(act(s, 'p2', { t: 'set', dice: 2 }), /host/);
 });
 
-test('the bride can arrive late, and be marked or changed mid-game', () => {
-  const s = newGame('TEST');
-  join(s, 'a', { name: 'A', token: 'ring' }); join(s, 'b', { name: 'B', token: 'bow' });
-  assert.equal(act(s, 'p1', { t: 'start' }), null);
-  assert.equal(s.brideId, null);
-  act(s, 'p1', { t: 'done', stepId: s.stepId });
-  place(s, 4); go(s, 'done');
-  assert.equal(join(s, 'c', { name: 'Late', token: 'star' }), null);
-  assert.equal(s.players[2].pos, 1);
-  assert.match(act(s, 'p2', { t: 'bride', id: 'p3' }), /host/);
-  assert.match(act(s, 'p1', { t: 'bride', id: 'nope' }), /left/);
-  const { stepId, turn } = s;
-  assert.equal(act(s, 'p1', { t: 'bride', id: 'p3' }), null);
-  assert.equal(s.brideId, 'p3');
-  assert.deepEqual([s.stepId, s.turn], [stepId, turn]);
-  assert.equal(act(s, 'p1', { t: 'bride', id: 'p2' }), null);
-  assert.equal(s.brideId, 'p2');
+test('swapping is unlimited until the type runs out, and never repeats a card', () => {
+  const s = setup(); land(s, 'photo');
+  const seen = [s.card.id];
+  while (view(s, () => true).card.more) { assert.equal(go(s, 'swap'), null); assert.ok(!seen.includes(s.card.id)); seen.push(s.card.id); }
+  assert.equal(seen.length, 8);
+  assert.match(go(s, 'swap'), /no new cards/);
+  const last = s.card.id; go(s, 'done'); land(s, 'photo');
+  assert.notEqual(s.card.id, last); // swapped-away cards come back before anything already played
 });
 
-test('one or two dice', () => {
-  const a = setup(2, 1); go(a, 'roll', face(4)); assert.equal(a.players[0].pos, 5); assert.equal(a.event.dice.length, 1);
-  const b = setup(2, 2); go(b, 'roll', face(4)); assert.equal(b.players[0].pos, 9); assert.equal(b.event.dice.length, 2);
+test('card filters: spicy, pour, bride-only', () => {
+  for (const [set, at, bad] of [[{ spicy: true }, 10, (c) => c.spicy], [{ spicy: false }, 40, (c) => c.spicy], [{ pour: 'light' }, 40, (c) => c.reg]]) {
+    for (const type of Object.keys(CARDS)) {
+      const s = setup(3, set); land(s, type, null, at);
+      for (;;) { for (const i of s.card.ids) assert.ok(!bad(CARDS[type][i]) && !CARDS[type][i].jo); if (go(s, 'swap')) break; }
+    }
+  }
+  const s = setup(); s.turn = 1; land(s, 'truth');
+  let jo = 0; for (;;) { const c = CARDS.truth[s.card.id]; assert.ok(!c.notjo); jo += !!c.jo; if (go(s, 'swap')) break; }
+  assert.equal(jo, 2);
 });
 
-test('only the current player acts, and double taps do nothing', () => {
-  const s = setup();
-  assert.match(act(s, 'p2', { t: 'roll', stepId: s.stepId }), /not your turn/);
-  const id = s.stepId;
-  act(s, 'p1', { t: 'roll', stepId: id }); const pos = s.players[0].pos;
-  act(s, 'p1', { t: 'roll', stepId: id }); assert.equal(s.players[0].pos, pos);
-});
-
-test('forward 6 lands on Waterfall and plays it', () => {
-  const s = setup(); place(s, sq('Move forward')); go(s, 'done');
-  assert.equal(s.tile, sq('Waterfall')); assert.equal(s.step, 'tile'); assert.equal(s.turn, 0);
+test('never: votes stay hidden until everyone has answered', () => {
+  const s = setup(); land(s, 'never');
+  by(s, 'p1', 'vote', { yes: true }); by(s, 'p2', 'vote', { yes: false });
+  const v = view(s, () => true).card; assert.deepEqual(v.voted, ['p1', 'p2']); assert.equal(v.guilty, undefined); assert.equal(v.votes, undefined);
+  go(s, 'done'); assert.equal(s.step, 'tile');
+  by(s, 'p3', 'vote', { yes: true });
+  assert.deepEqual(view(s, () => true).card.guilty, ['p1', 'p3']);
   go(s, 'done'); assert.equal(s.turn, 1);
 });
 
-test('roll again keeps the turn', () => {
-  const s = setup(); place(s, sq('Roll again')); go(s, 'done');
-  assert.equal(s.turn, 0); assert.equal(s.step, 'roll');
+test('bomb: pass to anyone, even straight back, right up to the bang', () => {
+  const s = setup(), t = 1e6; land(s, 'bomb');
+  go(s, 'light', {}, { now: t, rnd: () => 0.5 }); // blows after 35 seconds
+  assert.equal(s.card.holder, 'p1'); assert.ok(!JSON.stringify(view(s, () => true)).includes('boomAt'));
+  by(s, 'p1', 'pass', { to: 'p2' }, { now: t + 200 }); assert.equal(s.card.holder, 'p1');
+  by(s, 'p3', 'pass', { to: 'p2' }, { now: t + 2500 }); assert.equal(s.card.holder, 'p1');
+  by(s, 'p1', 'pass', { to: 'p2' }, { now: t + 2500 }); assert.equal(s.card.holder, 'p2');
+  by(s, 'p2', 'pass', { to: 'p1' }, { now: t + 3100 }); assert.equal(s.card.holder, 'p1');
+  assert.match(by(s, 'p1', 'pass', { to: 'p3' }, { now: t + 8000, online: (id) => id !== 'p3' }), /dropped/);
+  by(s, 'p1', 'pass', { to: 'p3' }, { now: t + 8000 });
+  dropped(s, 'p3', (id) => id !== 'p3'); assert.equal(s.card.holder, 'p1');
+  s.card.heldAt = t; go(s, 'done', {}, { now: t + 9000 }); assert.equal(s.step, 'tile');
+  by(s, 'p1', 'pass', { to: 'p2' }, { now: t + 35001 }); // a pass that arrives after the bang doesn't count
+  assert.equal(s.card.holder, 'p1'); assert.equal(s.card.boom, true);
+  go(s, 'done'); assert.equal(s.turn, 1);
 });
 
-test('back to start works once per player', () => {
-  const s = setup(), back = sq('Back to start'); place(s, back); go(s, 'done');
-  assert.equal(s.players[0].pos, 1); assert.equal(s.turn, 1);
-  s.turn = 0; s.step = 'roll'; place(s, back); go(s, 'done');
-  assert.equal(s.players[0].pos, back);
+test('trivia: a guest who lands answers alone, and the bride marks it', () => {
+  const s = setup(); land(s, 'trivia');
+  by(s, 'p3', 'answer', { text: 'me too' }); assert.deepEqual(view(s, () => true).card.voted, []);
+  assert.match(by(s, 'p1', 'marks', { ids: [] }), /bride/);
+  by(s, 'p2', 'marks', { ids: ['p1', 'p3'] }); assert.deepEqual(s.card.result.wrong, ['p1']);
+  by(s, 'p2', 'done'); assert.equal(s.turn, 0); go(s, 'done'); assert.equal(s.turn, 1);
+  const q = setup(); land(q, 'trivia'); // the bride's phone has dropped out
+  assert.equal(by(q, 'p1', 'marks', { ids: [] }, { online: (id) => id !== 'p2' }), null); assert.deepEqual(q.card.result.wrong, []);
 });
 
-test('drink what you roll uses one die even in a two-dice game', () => {
-  const s = setup(2, 2); s.players[0].pos = sq('Drink what') - 2; go(s, 'roll', face(1)); assert.equal(s.tile, sq('Drink what'));
-  go(s, 'tileRoll', face(6)); assert.equal(s.tileRoll, 6);
+test('trivia: when the bride lands, everyone else answers, hidden until all are in', () => {
+  const s = setup(4); s.turn = 1; land(s, 'trivia');
+  assert.match(by(s, 'p1', 'answer', { text: ' ' }), /Type/);
+  by(s, 'p1', 'answer', { text: 'her cat' }); by(s, 'p2', 'answer', { text: 'cheating' }); by(s, 'p3', 'answer', { text: 'x'.repeat(99) });
+  let v = view(s, () => true).card; assert.deepEqual(v.voted, ['p1', 'p3']); assert.ok(!JSON.stringify(v).includes('cat'));
+  by(s, 'p2', 'marks', { ids: [] }); assert.ok(!s.card.result); // not before the reveal
+  by(s, 'p4', 'answer', { text: 'her phone' });
+  v = view(s, () => true).card; assert.equal(v.answers.p1, 'her cat'); assert.equal(v.answers.p3.length, 60); assert.ok(!v.answers.p2);
+  by(s, 'p2', 'marks', { ids: ['p3', 'p2'] }); assert.deepEqual(s.card.result.wrong, ['p3']);
+  go(s, 'done'); assert.equal(s.turn, 2);
+  const q = setup(4); q.turn = 1; land(q, 'trivia'); by(q, 'p1', 'answer', { text: 'a' }); go(q, 'reveal'); assert.equal(q.card.shown, true);
 });
 
-test('the spinner square ends the turn like any other', () => {
-  const s = setup(); place(s, sq('Spinner')); go(s, 'done'); assert.equal(s.turn, 1); assert.equal(s.step, 'roll');
+test('duel needs a loser', () => {
+  const s = setup(); land(s, 'duel'); go(s, 'done'); assert.equal(s.step, 'tile');
+  const out = ['p2', 'p3'].find((id) => id !== s.card.rival); go(s, 'loser', { id: out }); assert.ok(!s.card.result);
+  go(s, 'loser', { id: s.card.rival }); go(s, 'done'); assert.equal(s.turn, 1);
 });
 
-test('rules', () => {
-  const s = setup(); assert.ok(act(s, 'p1', { t: 'rule', text: 'x' }));
-  place(s, sq('Bride’s choice')); assert.equal(act(s, 'p1', { t: 'rule', text: 'No names' }), null);
-  assert.match(act(s, 'p3', { t: 'rule', text: 'x' }), /Only/);
-  assert.equal(act(s, 'p2', { t: 'rule', text: 'bride may' }), null);
-  assert.equal(s.rules.length, 2);
+test('plot twists', () => {
+  let s = setup(); land(s, 'twist', 'limo'); go(s, 'twist'); assert.equal(s.players[0].pos, 13); assert.equal(s.step, 'tile'); assert.equal(s.turn, 0);
+  s = setup(); land(s, 'twist', 'heel'); go(s, 'twist'); assert.equal(s.players[0].pos, 8); assert.deepEqual(s.event.moves[0].path, [9, 8]);
+  s = setup(); land(s, 'twist', 'heel', 3); go(s, 'twist'); assert.equal(s.players[0].pos, 1); assert.equal(s.turn, 1);
+  s = setup(); s.players[1].pos = 30; s.players[2].pos = 4; land(s, 'twist', 'in the lead'); go(s, 'twist'); assert.deepEqual(s.players.map((p) => p.pos), [30, 10, 4]); assert.equal(s.turn, 1);
+  s = setup(); s.players[1].pos = 5; s.players[2].pos = 4; land(s, 'twist', 'in the lead'); go(s, 'twist'); assert.deepEqual(s.players.map((p) => p.pos), [4, 5, 10]);
+  s = setup(); s.players[1].pos = 44; land(s, 'twist', 'Party bus'); go(s, 'twist'); assert.equal(s.players[1].place, 1); assert.equal(s.turn, 2); assert.match(s.flash.text, /P1 finished 1st/);
+  s = setup(); land(s, 'twist', 'on fire'); go(s, 'twist'); assert.equal(s.step, 'roll'); assert.equal(s.turn, 0);
+  s = setup(); land(s, 'twist', 'Caught'); go(s, 'twist'); assert.equal(s.players[0].bouquet, 1); by(s, 'p1', 'throw', { id: 'p3' }); assert.equal(s.players[0].bouquet, 0); assert.match(s.flash.text, /P2 drinks instead/);
+  s = setup(); land(s, 'twist', 'sip sister'); go(s, 'twist'); assert.equal(s.step, 'tile'); go(s, 'sister', { id: 'p3' }); assert.deepEqual(s.sisters, ['p1', 'p3']);
+});
+
+test('house rules: only the rule ends the turn, everyone is told, and it lasts two rounds', () => {
+  const s = setup(); land(s, 'rule', null, 7);
+  assert.equal(waitingFor(s), 'p2'); assert.equal(s.card.ids.length, 3);
+  go(s, 'done'); assert.equal(s.step, 'tile');
+  assert.match(by(s, 'p1', 'rule', { text: 'x' }), /bride/);
+  assert.match(by(s, 'p2', 'rule', { text: '  ' }), /Pick/);
+  assert.equal(by(s, 'p2', 'rule', { text: 'Whisper only' }), null);
+  assert.equal(s.turn, 1); assert.equal(s.notice.text, 'Whisper only');
+  for (let i = 0; i < 6; i++) { assert.equal(s.rules.length, 1); land(s, 'photo'); go(s, 'done'); }
+  assert.equal(s.rules.length, 0); assert.match(s.flash.text, /Rule over: Whisper only/);
+  land(s, 'rule', null, 12); assert.equal(waitingFor(s), current(s).id);
+  const id = s.card.ids[1]; go(s, 'rule', { id }); assert.equal(s.rules.length, 1);
+});
+
+test('skipping: the host any time, others only after 20 seconds away', () => {
+  const s = setup(); s.turn = 1; const off = (id) => id !== 'p2', now = 1e6; s.players[1].awayAt = now;
+  assert.match(by(s, 'p3', 'skip'), /20 seconds/);
+  assert.match(by(s, 'p3', 'skip', {}, { online: off, now: now + 5000 }), /20 seconds/);
+  assert.equal(by(s, 'p3', 'skip', {}, { online: off, now: now + SKIP_AFTER }), null); assert.equal(s.turn, 2);
+  // The bride has dropped out while everyone waits for her rule
+  const q = setup(); land(q, 'rule', null, 7); q.players[1].awayAt = now;
+  assert.equal(by(q, 'p1', 'skip', {}, { online: off, now: now + SKIP_AFTER }), null); assert.equal(q.turn, 1);
+});
+
+test('double taps do nothing', () => {
+  const s = setup(), id = s.stepId; act(s, 'p1', { t: 'roll', stepId: id }); const pos = s.players[0].pos;
+  act(s, 'p1', { t: 'roll', stepId: id }); assert.equal(s.players[0].pos, pos);
 });
 
 test('everyone plays on until the last player finishes', () => {
-  const s = setup(); s.players[0].pos = 58; go(s, 'roll', face(6)); // overshooting still finishes
-  assert.equal(s.players[0].pos, 60); assert.equal(s.phase, 'play'); assert.equal(s.winner, 'p1');
-  go(s, 'done'); assert.equal(current(s).id, 'p2');
-  place(s, 4); go(s, 'done'); place(s, 60); assert.equal(s.players[2].place, 2); go(s, 'done');
-  assert.equal(current(s).id, 'p2');
-  place(s, 5); go(s, 'done'); assert.equal(current(s).id, 'p2'); // the only one left
-  place(s, 60); assert.equal(s.phase, 'done'); assert.equal(s.tile, 60);
-  assert.deepEqual(s.players.map((p) => p.place), [1, 3, 2]); assert.equal(s.winner, 'p1');
+  const s = setup(2); current(s).pos = 43; go(s, 'roll', {}, { rnd: face(6) });
+  assert.equal(s.players[0].place, 1); assert.equal(s.phase, 'play'); assert.equal(s.card, null);
+  go(s, 'done'); land(s, 'photo'); go(s, 'done'); assert.equal(current(s).id, 'p2');
+  current(s).pos = 44; go(s, 'roll'); assert.equal(s.phase, 'done'); assert.deepEqual(s.players.map((p) => p.place), [1, 2]);
 });
 
-test('the host can end early, and the game ends if the last ones playing leave', () => {
-  const a = setup();
-  assert.match(act(a, 'p2', { t: 'end' }), /host/);
-  assert.equal(act(a, 'p1', { t: 'end' }), null);
-  assert.equal(a.phase, 'done'); assert.equal(a.winner, null); assert.equal(a.tile, 60);
-  for (const turn of [0, 1, 2]) {
-    const s = setup(); s.players[0].place = 1; s.players[2].place = 2; s.turn = turn;
-    act(s, 'p1', { t: 'remove', id: 'p2' }); assert.equal(s.phase, 'done');
+test('removing people mid-card keeps the game going', () => {
+  for (const type of Object.keys(CARDS)) for (const gone of ['p1', 'p2', 'p3']) {
+    const s = setup(); land(s, type, null, 20); if (type === 'bomb') go(s, 'light');
+    assert.equal(act(s, 'p1', { t: 'remove', id: gone }), null);
+    assert.ok(current(s)); assert.ok(find(s, waitingFor(s))); view(s, () => true);
   }
-  const s = setup(); s.players[1].place = 1; act(s, 'p1', { t: 'remove', id: 'p1' });
-  assert.equal(current(s).id, 'p3');
+  function find(s, id) { return s.players.some((p) => p.id === id); }
 });
 
-test('skipping and standing in for a missing host', () => {
-  const s = setup(); s.turn = 1;
-  assert.match(act(s, 'p3', { t: 'skip', stepId: s.stepId }), /host/);
-  assert.equal(act(s, 'p3', { t: 'skip', stepId: s.stepId }, { online: (id) => id !== 'p2' }), null);
-  assert.equal(s.turn, 2);
-  assert.equal(act(s, 'p3', { t: 'again' }, { online: (id) => id !== 'p1' }), null);
+test('private keys and decks never leave the server', () => {
+  const v = JSON.stringify(view(setup(), () => true)); assert.ok(!v.includes('secret') && !v.includes('decks'));
 });
 
-test('removing players keeps turn order sound', () => {
-  for (const [turn, gone, expect] of [[1, 'p1', 'p2'], [1, 'p2', 'p3'], [2, 'p3', 'p1'], [0, 'p3', 'p1']]) {
-    const s = setup(); s.turn = turn; act(s, 'p1', { t: 'remove', id: gone });
-    assert.equal(current(s).id, expect);
-  }
-});
-
-test('private keys never leave the server', () => assert.ok(!JSON.stringify(view(setup(), () => true)).includes('secret')));
-
-test('2,000 random games all finish', () => {
-  for (const dice of [1, 2]) {
+test('1,800 random games all finish without repeating a card early', () => {
+  for (const size of SIZES) for (const dice of [1, 2]) {
     let turns = 0;
-    for (let g = 0; g < 1000; g++) {
-      const s = setup(6, dice);
+    for (let g = 0; g < 300; g++) {
+      const s = setup(6, { size, dice, pour: g % 2 ? 'light' : 'regular', spicy: g % 3 > 0 });
       for (let i = 0; s.phase === 'play'; i++) {
         assert.ok(i < 5000);
-        if (s.step === 'roll') turns++;
-        go(s, s.step === 'roll' ? 'roll' : 'done');
+        const c = s.card; view(s, () => true);
+        if (s.step === 'roll') { turns++; go(s, 'roll'); continue; }
+        if (c && Math.random() < 0.2 && !go(s, 'swap')) continue;
+        if (c?.type === 'never') go(s, 'reveal');
+        if (c?.type === 'likely') go(s, 'count');
+        if (c?.type === 'bomb') { go(s, 'light'); by(s, 'p1', 'pass', {}, { now: Date.now() + 60000 }); }
+        if (c?.type === 'trivia') { go(s, 'reveal'); by(s, 'p2', 'marks', { ids: [] }); }
+        if (c?.type === 'duel') go(s, 'loser', { id: c.rival });
+        if (c?.type === 'rule') { by(s, waitingFor(s), 'rule', { id: c.ids[0] }); continue; }
+        if (c?.type === 'twist') { if (CARDS.twist[c.id].do === 'sister') go(s, 'sister', { id: s.players.find((p) => p !== current(s)).id }); else go(s, 'twist'); continue; }
+        go(s, 'done');
       }
     }
-    console.log(`${dice} dice, 6 players: about ${Math.round(turns / 1000)} rolls a game`);
+    console.log(`${size} squares, ${dice} dice, 6 players: about ${Math.round(turns / 300)} rolls`);
   }
 });
