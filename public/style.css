@@ -130,7 +130,7 @@ dialog::backdrop{background:#170a10b8}
 .who{display:flex;align-items:center;gap:8px}
 .face form{width:100%;display:grid;gap:8px;text-align:left}
 .bottle{background:none;border:0;padding:0;width:min(250px,42dvh);border-radius:50%;transform:rotate(var(--a));transition:transform 4.2s cubic-bezier(.12,.7,.12,1)}
-.bottle svg{display:block;width:100%}
+.bottle svg{display:block;width:100%;pointer-events:none} /* only the round button takes taps, not the corners that swing over Done */
 .face:has(.bottle)>.doodle{display:none}
 .places{list-style:none;margin:0;padding:0;width:100%;display:grid;gap:4px;text-align:left}
 .places li{display:flex;align-items:center;gap:10px;background:var(--p0);padding:4px 12px 4px 6px;border-radius:24px}
@@ -178,3 +178,7 @@ dialog::backdrop{background:#170a10b8}
 .answers .token{flex:none;width:34px;height:34px;border-width:2px}.answers>*>.doodle{width:28px;flex:none}
 .answers .no,.answers [aria-pressed=true]{background:var(--p4)}
 h2:focus{outline:none}
+.way{display:flex;align-items:center;gap:14px;text-align:left;padding:14px 16px;line-height:1.2;font-size:18px}
+.way .doodle{width:64px;flex:none}.way b{font:900 25px/1.05 Londrina,Impact,sans-serif;display:block;margin-bottom:4px}
+#addform .pick{margin-top:12px}#addform .row .btn{min-width:92px}
+.hand{padding-block:34px}.hand .token{width:120px;height:120px;border-width:5px}

@@ -1,5 +1,5 @@
 import { DurableObject } from 'cloudflare:workers';
-import { newGame, join, act, view, explode, dropped } from './game.js';
+import { newGame, join, act, view, explode, dropped } from '../public/game.js';
 
 const LETTERS = 'ABCDEFGHJKMNPQRSTUVWXYZ'; // no I, L or O, which are easy to misread
 const KEEP_MS = 48 * 3600e3; // rooms are deleted 48 hours after the last person connects

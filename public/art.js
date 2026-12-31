@@ -44,6 +44,7 @@ const D = {
   lips: '<path class="f" d="M3 23c7-4 11-12 16-12 2 0 3 1 5 3 2-2 3-3 5-3 5 0 9 8 16 12-5 9-12 15-21 15S8 32 3 23z"/><path d="M3 23c9 1 12-2 16-1 2 0 3 1 5 1s3-1 5-1c4-1 7 2 16 1"/>',
 };
 Object.assign(D, {
+  phones: '<path class="f" d="M6 8h14v26H6zM28 8h14v26H28zM17 16h14v27H17z"/><path d="M17 21h14M22 39h4M11 12h4M33 12h4"/>',
   tick: '<path class="f" d="M5 25l8-7 8 9L38 6l6 6-22 30z"/>',
   bomb: '<circle class="f" cx="21" cy="29" r="15"/><path class="f" d="M26 11l10 7-5 6-9-7z"/><path d="M33 13c2-7 7-8 9-4M43 3v4M47 9h-3M46 15l-2-2M12 27c1-4 3-6 6-7"/>',
   swords: '<path class="f" d="M7 5l25 26-4 4L5 9zM41 5L16 31l4 4L43 9z"/><path d="M34 25L22 39M14 25l12 14M35 34l8 8M13 34l-8 8M26 39l-3 3M22 39l3 3"/>',

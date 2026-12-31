@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { CARDS, MIX, SIZES, TOKENS, fill } from '../public/cards.js';
-import { newGame, join, act, view, current, makeBoard, waitingFor, dropped, SKIP_AFTER } from '../src/game.js';
+import { newGame, join, act, view, current, makeBoard, waitingFor, dropped, SKIP_AFTER } from '../public/game.js';
 
 const face = (n) => () => (n - 0.5) / 6;
 const setup = (n = 3, set = {}) => {
@@ -119,6 +119,16 @@ test('trivia: when the bride lands, everyone else answers, hidden until all are 
   by(s, 'p2', 'marks', { ids: ['p3', 'p2'] }); assert.deepEqual(s.card.result.wrong, ['p3']);
   go(s, 'done'); assert.equal(s.turn, 2);
   const q = setup(4); q.turn = 1; land(q, 'trivia'); by(q, 'p1', 'answer', { text: 'a' }); go(q, 'reveal'); assert.equal(q.card.shown, true);
+});
+
+test('one phone: hands and shouts replace private answers', () => {
+  const one = () => Object.assign(setup(), { one: true });
+  let s = one(); land(s, 'never'); go(s, 'done'); assert.equal(s.turn, 1);
+  s = one(); s.turn = 1; land(s, 'trivia');
+  by(s, 'p2', 'marks', { ids: ['p1'] }); assert.ok(!s.card.result); // not before the shout
+  go(s, 'count'); by(s, 'p2', 'marks', { ids: ['p1'] }); assert.deepEqual(s.card.result.wrong, ['p1']); go(s, 'done'); assert.equal(s.turn, 2);
+  s = one(); land(s, 'bomb'); go(s, 'light', {}, { now: 1e6 }); go(s, 'done', {}, { now: 1e6 + 9000 }); assert.equal(s.step, 'tile');
+  go(s, 'done', {}, { now: 1e6 + 60000 }); assert.equal(s.turn, 1);
 });
 
 test('duel needs a loser', () => {

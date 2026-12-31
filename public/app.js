@@ -1,6 +1,7 @@
 import { TYPES, CARDS, SHAPES, SIZES, TOKENS, fill, swapWith } from './cards.js';
 import { doodle, tokenHTML } from './art.js';
 import qrcode from './qrcode.js';
+import { LocalSocket, savedGame, newLocalGame } from './local.js';
 
 const $ = (q, el = document) => el.querySelector(q);
 const app = $('#app'), card = $('#card'), sheet = $('#sheet'), noticeEl = $('#notice'), diceEl = $('#dice'), toastEl = $('#toast');
@@ -19,13 +20,15 @@ let S = null, me = null, code = null, ws = null, watching = false, clock = 0;
 let busy = false, waiting = null, lastEvent = 0, lastNotice = 0, lastFlash = 0, whole = false, screen = '', cardKey = '', sheetName = '';
 let shown = {}; // where each token is drawn right now
 let joinPick = null;
+const ONE = 'ONE'; // the "code" for a game played on this one phone
+let holder = null; // one phone: who said they have it
 
 /* ---------- Connection ---------- */
 let retry = 0, lastHeard = 0, retryTimer;
 function connect() {
   clearTimeout(retryTimer);
   if (ws) { ws.onclose = null; ws.close(); }
-  const sock = ws = new WebSocket(`${location.origin.replace(/^http/, 'ws')}/ws/${code}`);
+  const sock = ws = code === ONE ? new LocalSocket() : new WebSocket(`${location.origin.replace(/^http/, 'ws')}/ws/${code}`);
   lastHeard = Date.now();
   sock.onopen = () => { retry = 0; send({ t: 'hello', secret }); };
   sock.onmessage = (e) => {
@@ -55,15 +58,16 @@ document.addEventListener('visibilitychange', () => {
 });
 async function keepAwake() { try { await navigator.wakeLock?.request('screen'); } catch { /* not allowed right now */ } }
 
+const setUrl = (path) => history.replaceState(null, '', path);
 function enter(c) {
-  code = c; watching = false; S = null; lastEvent = 0;
-  history.replaceState(null, '', `/?g=${c}`);
+  code = c; watching = false; S = null; lastEvent = 0; holder = null;
+  setUrl(c === ONE ? '/?one' : `/?g=${c}`);
   connect(); render();
 }
 function leave(msg) {
   code = null; S = null; me = null; clearTimeout(retryTimer);
   if (ws) { ws.onclose = null; ws.close(); ws = null; }
-  history.replaceState(null, '', '/');
+  setUrl('/');
   closeAll(); render(); if (msg) toast(msg);
 }
 
@@ -121,8 +125,8 @@ const standings = () => [...S.players].sort((a, b) => (a.place || 99) - (b.place
 const cur = () => S.players[S.turn];
 const player = (id) => S?.players.find((p) => p.id === id);
 const index = (p) => TOKENS.indexOf(p.token);
-const myTurn = () => S?.phase === 'play' && me && cur()?.id === me.id;
-const isHost = () => me && (me.id === S.hostId || !player(S.hostId)?.online);
+const myTurn = () => S?.phase === 'play' && (S.one || (me && cur()?.id === me.id));
+const isHost = () => S?.one || (me && (me.id === S.hostId || !player(S.hostId)?.online));
 const token = (p, cls) => tokenHTML(p.token, index(p), cls);
 const title = () => { const b = player(S?.brideId); return b ? `${b.name}’s Dice-It` : 'Dice-It'; };
 
@@ -166,7 +170,8 @@ async function play(ev) {
 
 /* ---------- Screens ---------- */
 function render() {
-  const want = !code ? 'home' : !S ? 'loading' : S.phase !== 'lobby' && (me || watching) ? 'game' : me || watching ? 'lobby' : 'join';
+  const inside = me || watching || S?.one;
+  const want = !code ? 'home' : !S ? 'loading' : S.phase !== 'lobby' && inside ? 'game' : inside ? 'lobby' : 'join';
   const changed = want !== screen;
   screen = want;
   if (want !== 'game') { closeCard(); }
@@ -188,18 +193,52 @@ function home() {
     <form id="joincode"><label for="code">Got a code? Join a game</label>
       <div class="row"><input type="text" id="code" maxlength="4" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="ABCD"><button class="btn">Join</button></div></form>
   </div></div>`;
-  $('#create').onclick = async (e) => {
-    e.target.disabled = true;
-    try {
-      const r = await fetch('/api/create', { method: 'POST', }).then((x) => x.json());
-      if (!r.code) throw 0;
-      enter(r.code);
-    } catch { e.target.disabled = false; toast('Couldn’t create a game. Check your signal and try again.'); }
-  };
+  $('#create').onclick = choose;
   $('#joincode').onsubmit = (e) => {
     e.preventDefault();
     const c = $('#code').value.trim().toUpperCase();
     if (/^[A-Z]{4}$/.test(c)) enter(c); else toast('Game codes are 4 letters.');
+  };
+}
+
+function choose() {
+  const old = savedGame();
+  app.innerHTML = `<div class="page"><div class="col">
+    <h1 style="font-size:44px">How are you playing?</h1>
+    <button class="btn way" id="own">${doodle('phones')}<span><b>Everyone on their own phone</b>Friends join with a code. Answers stay secret.</span></button>
+    <button class="btn way" id="one">${doodle('phone')}<span><b>One phone, passed around</b>${old ? 'This replaces your saved game.' : 'Add everyone here. It keeps going if your signal drops.'}</span></button>
+    ${old ? '<button class="btn" id="resume">Carry on your saved game</button>' : ''}
+    <button class="link" id="back">Back</button>
+  </div></div>`;
+  $('#own').onclick = async (e) => {
+    const b = e.currentTarget; b.disabled = true;
+    try {
+      const r = await fetch('/api/create', { method: 'POST' }).then((x) => x.json());
+      if (!r.code) throw 0;
+      enter(r.code);
+    } catch { b.disabled = false; toast('Couldn’t create a game. Check your signal and try again.'); }
+  };
+  $('#one').onclick = () => { newLocalGame(); enter(ONE); };
+  if (old) $('#resume').onclick = () => enter(ONE);
+  $('#back').onclick = home;
+}
+
+// One phone: add people by name, in the order they're sitting
+const addForm = () => `<form id="addform"><label for="addname">Add a player</label><div class="row"><input type="text" id="addname" maxlength="14" autocomplete="off" placeholder="Name"><button class="btn hot">Add</button></div><div class="pick" id="pick" aria-label="Pick a token"></div></form>`;
+let added = false;
+function bindAdd(keep) {
+  const input = $('#addname');
+  input.value = added ? '' : keep ?? '';
+  if (added) input.focus();
+  added = false;
+  drawPick();
+  $('#addform').onsubmit = (e) => {
+    e.preventDefault();
+    if (S.players.length >= TOKENS.length) return toast(`That’s everyone: ${TOKENS.length} players is the most.`);
+    added = true;
+    if (sheet.open) sheet.close();
+    send({ t: 'join', name: input.value.trim(), token: joinPick });
+    added = false;
   };
 }
 
@@ -233,28 +272,29 @@ function invite() {
   if (qrFor !== code) { const q = qrcode(0, 'M'); q.addData(link()); q.make(); qrSvg = q.createSvgTag({ cellSize: 4, margin: 8, scalable: true }); qrFor = code; }
   return `<div class="invite"><div role="img" aria-label="QR code to join">${qrSvg}</div><div><p>Scan, or enter this code</p><div class="big">${esc(code)}</div><button class="btn" data-do="share">Share link</button></div></div>`;
 }
-const folk = (extra) => `<ul class="folk">${S.players.map((p) => `<li class="${p.online ? '' : 'off'}">${token(p)}<span>${esc(p.name)}${p === me ? ' (you)' : ''}<small>${[p.id === S.hostId ? 'Host' : '', p.online ? '' : 'Away'].filter(Boolean).join(', ')}</small></span>${extra(p)}</li>`).join('')}</ul>`;
+const folk = (extra) => `<ul class="folk">${S.players.map((p) => `<li class="${p.online ? '' : 'off'}">${token(p)}<span>${esc(p.name)}${p === me && !S.one ? ' (you)' : ''}<small>${[p.id === S.hostId && !S.one ? 'Host' : '', p.online ? '' : 'Away'].filter(Boolean).join(', ')}</small></span>${extra(p)}</li>`).join('')}</ul>`;
 const brideTag = (p, host) => (p.id === S.brideId ? '<b class="bride">Bride</b>' : host ? `<button class="btn" data-do="bride" data-id="${p.id}">Make bride</button>` : '');
 const seg = (label, key, options, on) => `<div><p class="opt">${label}</p><div class="seg n${options.length}">${options.map(([v, a, b]) =>
   `<button class="btn" data-do="set" data-k="${key}" data-v="${v}" aria-pressed="${String(S[key]) === String(v)}" ${on ? '' : 'disabled'}>${a}${b ? `<small>${b}</small>` : ''}</button>`).join('')}</div></div>`;
 // Rough number of turns for everyone to finish
 const turns = () => Math.round((S.players.length * ((S.size - 1) / (3.5 * S.dice) + 0.5)) / 5) * 5;
 function lobby() {
-  const top = $('.page')?.scrollTop || 0, host = isHost(), n = S.players.length;
-  const why = n < 2 ? 'Waiting for one more player' : !player(S.brideId) ? 'Choose the bride to start' : '';
+  const top = $('.page')?.scrollTop || 0, host = isHost(), n = S.players.length, keep = $('#addname')?.value;
+  const why = n < 2 ? (S.one ? 'Add at least 2 players' : 'Waiting for one more player') : !player(S.brideId) ? 'Choose the bride to start' : '';
   app.innerHTML = `<div class="page"><div class="col">
     <h1 style="font-size:44px;overflow-wrap:anywhere">${esc(title())}</h1>
-    ${invite()}
+    ${S.one ? `<p>Add everyone in the order they’re sitting. The phone goes round that way.</p>${addForm()}` : invite()}
     <div><p>${n} ${n === 1 ? 'player' : 'players'}${host && !S.brideId ? '. Who’s the bride?' : ''}</p>
     ${folk((p) => brideTag(p, host) + (host && p !== me ? `<button class="link" data-do="remove" data-id="${p.id}" aria-label="Remove ${esc(p.name)}">Remove</button>` : ''))}</div>
     ${host ? '' : '<p>The host chooses these:</p>'}
     ${seg('How many squares?', 'size', SIZES.map((z, i) => [z, z, ['Short', 'Medium', 'Long'][i]]), host)}
     ${seg('How many dice?', 'dice', [[1, 'One die'], [2, 'Two dice']], host)}
-    ${seg('How strong?', 'pour', [['regular', 'Regular', 'Mostly 2 sips'], ['light', 'Light', 'Mostly 1 sip']], host)}
+    ${seg('How many sips?', 'pour', [['regular', 'Regular', 'Mostly 2 sips'], ['light', 'Light', 'Mostly 1 sip']], host)}
     ${seg('Spicy cards?', 'spicy', [[true, 'Yes', 'In the second half'], [false, 'No']], host)}
     <p>That’s about ${turns()} turns before everyone’s home.</p>
     ${host ? `<button class="btn hot" data-do="start" ${why ? 'disabled' : ''}>${why || 'Start the game'}</button>` : `<p style="text-align:center">${me ? 'You’re in. The' : 'The'} host will start the game.</p>`}
   </div></div>`;
+  if (S.one) bindAdd(keep);
   $('.page').scrollTop = top;
 }
 
@@ -352,6 +392,7 @@ function drawGame() {
   drawGame.key = turnKey;
   drawCrew(); drawDock(); drawCard();
 }
+const bouquets = () => S.players.filter((p) => p.bouquet && (S.one || p === me));
 const badges = (p) => (p.bouquet ? `<i title="Has the bouquet">${doodle('bouquet')}</i>` : '') + (S.sisters?.includes(p.id) ? `<i title="Sip sister">${doodle('sisters')}</i>` : '');
 function drawCrew() {
   const el = $('.crew'), x = el.scrollLeft, c = S.phase === 'play' ? cur() : null;
@@ -379,7 +420,7 @@ function drawDock(rolling) {
   const mine = myTurn(), ready = S.step === 'roll' && !rolling;
   const sub = mine ? (ready ? `${c.pos} of ${S.size}. Tap to roll.` : 'Do what your card says.') : c.online ? (ready ? 'is about to roll' : 'is taking a turn') : 'is away';
   const skip = !rolling && canSkip();
-  el.innerHTML = `${token(c)}<p><b class="big">${mine ? 'Your turn' : esc(c.name)}</b>${sub}</p>${mine && ready ? `<button class="btn hot" data-do="roll">Roll ${S.dice === 2 ? 'the dice' : 'the die'}</button>` : skip ? '<button class="btn" data-do="skip">Skip</button>' : me?.bouquet ? '<button class="btn" data-do="bouquet">Throw bouquet</button>' : ''}`;
+  el.innerHTML = `${token(c)}<p><b class="big">${mine && !S.one ? 'Your turn' : esc(c.name)}</b>${sub}</p>${mine && ready ? `<button class="btn hot" data-do="roll">Roll ${S.dice === 2 ? 'the dice' : 'the die'}</button>` : skip ? '<button class="btn" data-do="skip">Skip</button>' : bouquets().length ? '<button class="btn" data-do="bouquet">Throw bouquet</button>' : ''}`;
 }
 
 /* ---------- Cards ---------- */
@@ -395,6 +436,7 @@ const PLAY = {
   truth: (c) => ({ foot: c.mine ? `<div class="two">${btn('done', 'Answered')}${btn('sips', 'Took the sips', '')}</div>` : '' }),
   dare: (c) => ({ foot: c.mine ? `<div class="two">${btn('done', 'Did it')}${btn('sips', 'Took the sips', '')}</div>` : '' }),
   never(c) {
+    if (S.one) return { mid: '<p class="note">Show of hands! Anyone who has, drinks.</p>', foot: btn('done', 'Done') };
     if (c.shown) return { mid: `<p class="result">${c.guilty.length ? `${names(c.guilty)} ${c.guilty.length > 1 ? 'have' : 'has'}. Drink ${c.one}!` : 'Nobody has. Very innocent.'}</p>`, foot: c.mine ? btn('done', 'Done') : '' };
     const v = c.voted.includes(me?.id) ? local.vote : null, on = S.players.filter((p) => p.online || c.voted.includes(p.id)).length;
     return {
@@ -407,6 +449,8 @@ const PLAY = {
     return { mid: `<p class="big count" id="count">${elapsed() > 3000 ? 'Point!' : ''}</p>`, foot: c.mine && elapsed() > 3000 ? btn('done', 'Done') : '' };
   },
   bomb(c) {
+    if (S.one && c.boom) return { mid: `<p class="big count boom">Pffffft!</p><p class="result">Whoever’s holding this phone takes ${c.two}!</p>`, foot: btn('done', 'Done') };
+    if (S.one && c.lit) return { mid: `<div class="fuse">${doodle('bomb')}</div><p class="result">Say one, then pass the phone!</p>` };
     if (c.boom) return { mid: `<p class="big count boom">Pffffft!</p><p class="result">${c.holder === me?.id ? 'It blew up on you' : `It blew up on ${name(c.holder)}`}. Take ${c.two}!</p>`, foot: c.mine ? btn('done', 'Done') : '' };
     if (!c.lit) return { mid: c.mine ? btn('light', 'Light the fuse') : `<p>The bomb starts with ${name(cur().id)}.</p>` };
     if (c.holder !== me?.id) return { mid: `<div class="fuse small">${doodle('bomb')}</div><p class="result">${name(c.holder)} has the bomb!</p>` };
@@ -415,20 +459,30 @@ const PLAY = {
   trivia(c) {
     const lander = cur(), solo = lander.id !== S.brideId, bride = name(S.brideId), marker = S.waiting === me?.id;
     if (solo) {
-      const mineToSay = me?.id === lander.id;
+      const mineToSay = me?.id === lander.id && !S.one;
       if (c.result) {
         const wrong = c.result.wrong.length > 0;
         const say = mineToSay ? (wrong ? `Wrong! Drink ${c.one}.` : `Right! ${bride} drinks.`)
-          : wrong ? `${name(lander.id)} got it wrong. Drink ${c.one}!` : `${name(lander.id)} got it right. ${me?.id === S.brideId ? 'You drink' : `${bride} drinks`}!`;
+          : wrong ? `${name(lander.id)} got it wrong. Drink ${c.one}!` : `${name(lander.id)} got it right. ${me?.id === S.brideId && !S.one ? 'You drink' : `${bride} drinks`}!`;
         return { mid: `<div class="verdict">${doodle(wrong ? 'cross' : 'tick')}</div><p class="result">${say}</p>`, foot: c.mine ? btn('done', 'Done') : '' };
       }
       if (marker) return {
-        mid: `<p class="note">${mineToSay ? 'The bride’s phone is away, so mark yourself. Be honest!' : `Read it out, let ${name(lander.id)} answer, then tap:`}</p><div class="two">${btn('right', 'Right')}${btn('wrongone', 'Wrong', '')}</div>`,
+        mid: `<p class="note">${S.one ? `${name(lander.id)} answers out loud, then ${bride} decides:` : mineToSay ? 'The bride’s phone is away, so mark yourself. Be honest!' : `Read it out, let ${name(lander.id)} answer, then tap:`}</p><div class="two">${btn('right', 'Right')}${btn('wrongone', 'Wrong', '')}</div>`,
       };
       return { mid: `<p class="note">${mineToSay ? `Say your answer out loud. ${bride} marks it.` : `Only ${name(lander.id)} answers this one.`}</p>` };
     }
     // The bride landed, so everyone else answers
     const guests = S.players.filter((p) => p.id !== S.brideId), isBride = me?.id === S.brideId;
+    if (S.one) {
+      if (c.result) return { mid: `<p class="result">${c.result.wrong.length ? `${names(c.result.wrong)} got it wrong. Drink ${c.one}!` : `All correct! ${bride} drinks.`}</p>`, foot: btn('done', 'Done') };
+      if (!c.at) return { mid: '<p class="note">Everyone, think of an answer. On three, shout it out!</p>' + btn('count', 'Count us in') };
+      if (elapsed() <= 3000) return { mid: '<p class="big count" id="count"></p>' };
+      const w = local.wrong ??= new Set();
+      return {
+        mid: `<p class="note">${bride} gives the real answer. Tap who got it wrong:</p><div class="chips">${guests.map((p) => `<button data-do="wrong" data-id="${p.id}" aria-pressed="${w.has(p.id)}">${token(p)}<span>${esc(p.name)}</span></button>`).join('')}</div>`,
+        foot: btn('marks', w.size ? `${w.size} got it wrong` : 'Everyone got it right'),
+      };
+    }
     if (!c.shown) {
       const on = guests.filter((p) => p.online || c.voted.includes(p.id)).length, sent = c.voted.includes(me?.id) && !local.editing;
       const count = `<p>${c.voted.length} of ${on} answered</p>`;
@@ -487,22 +541,37 @@ const PLAY = {
     };
   },
 };
+// One phone: does it need to change hands before anything else happens?
+const nextHands = () => {
+  if (!S.one || S.phase !== 'play') return null;
+  const wants = S.step === 'roll' || (S.step === 'tile' && S.card?.type === 'rule') ? S.waiting : null;
+  return wants && wants !== holder ? player(wants) : null;
+};
 function drawCard() {
+  const next = nextHands();
+  if (next) {
+    const key = `pass ${S.stepId} ${next.id}`;
+    if (key === cardKey) return;
+    cardKey = key;
+    card.innerHTML = `<div class="face s2 hand">${token(next)}<h2 tabindex="-1" autofocus>Pass to ${esc(next.name)}</h2>${S.step === 'tile' ? '<p class="sub">It’s the bride’s turn to make a rule.</p>' : ''}${btn('got', `I’m ${esc(next.name)}`)}<button class="link" data-do="skip">Not here? Skip this turn</button></div>`;
+    if (!card.open) { if (sheet.open) sheet.close(); card.showModal(); }
+    return;
+  }
   if (!S.tile || !(S.step === 'tile' || S.step === 'start')) return closeCard();
   const fin = S.phase === 'done', p = fin ? player(S.winner) : cur();
   if (!p && !fin) return closeCard();
   if (fin && drawCard.closed === S.stepId) return;
-  const mine = myTurn(), raw = S.card;
-  const ticking = raw?.type === 'likely' && raw.at && elapsed() > 3000;
-  const key = JSON.stringify([S.stepId, raw, S.timer?.at, mine, S.waiting, S.brideId, isHost(), canSkip(), me?.bouquet, ticking, S.players.map((x) => [x.id, x.online])]);
+  const mine = myTurn(), you = mine && !S.one, raw = S.card;
+  const ticking = raw?.at && (raw.type === 'likely' || raw.type === 'trivia') && elapsed() > 3000;
+  const key = JSON.stringify([S.stepId, raw, S.timer?.at, mine, S.waiting, S.brideId, isHost(), canSkip(), bouquets().map((x) => x.id), ticking, S.players.map((x) => [x.id, x.online])]);
   if (local.step !== S.stepId) local = { step: S.stepId };
   if (key === cardKey) return;
   const typed = $('#rule')?.value, answer = $('#answer')?.value, focus = document.activeElement?.id;
   cardKey = key;
   const extras = (foot) => (foot || '')
     + (canSkip() && !fin ? `<button class="btn" data-do="skip">${name(S.waiting)} is away. Skip this turn</button>` : '')
-    + (me?.bouquet && !fin ? '<button class="btn" data-do="bouquet">Throw your bouquet</button>' : '')
-    + (isHost() && !fin ? '<button class="link" data-do="menu">Menu</button>' : '');
+    + (bouquets().length && !fin && !(S.one && raw?.lit) ? `<button class="btn" data-do="bouquet">Throw ${S.one ? 'a' : 'your'} bouquet</button>` : '')
+    + (isHost() && !fin && !(S.one && raw?.lit) ? '<button class="link" data-do="menu">Menu</button>' : '');
   const who = (x, text) => `<div class="who">${x ? token(x) : ''}<span>${text}</span></div>`;
   let html;
   if (fin) {
@@ -511,7 +580,7 @@ function drawCard() {
   } else if (S.step === 'start') {
     html = face(3, 'cheers', 'Start', 'Everyone drinks, and the bride makes a toast.', extras(mine ? btn('done', 'Let’s play') : `<p>Waiting for ${esc(p.name)} to start</p>`), who(null, 'Everyone, before the first roll'));
   } else if (!raw) {
-    html = face(2, p.place === 1 ? 'crown' : 'star', `${nth(p.place)} place!`, '', '<p class="note">Everyone else plays on. The bride’s final toast comes when they’re all in.</p>' + extras(mine ? btn('done', 'Done') : `<p>Waiting for ${esc(p.name)}</p>`), who(p, mine ? 'You’ve made it!' : `${esc(p.name)} has made it!`));
+    html = face(2, p.place === 1 ? 'crown' : 'star', `${nth(p.place)} place!`, '', '<p class="note">Everyone else plays on. The bride’s final toast comes when they’re all in.</p>' + extras(mine ? btn('done', 'Done') : `<p>Waiting for ${esc(p.name)}</p>`), who(p, you ? 'You’ve made it!' : `${esc(p.name)} has made it!`));
   } else {
     const t = TYPES[raw.type], def = CARDS[raw.type][raw.id], say = (text) => esc(fill(text, S, { player: p.id, rival: raw.rival }));
     const c = { ...raw, def, mine, one: say('{1}'), two: say('{2}') };
@@ -524,7 +593,7 @@ function drawCard() {
     const title = raw.bride ? 'Bride’s choice' : t.title;
     html = face(t.shade, raw.type === 'spin' || quiet || (raw.type === 'rule' && S.waiting === me?.id) || (raw.type === 'trivia' && (raw.result || p.id === S.brideId)) ? '' : raw.bride ? 'crown' : t.icon, title, raw.type === 'rule' ? '' : say(def.text),
       (quiet || (raw.type === 'spin' && mine) ? '' : `<p class="how">${say(raw.type === 'drink' && S.pour === 'light' ? 'Light pour: small sips.' : raw.type !== 'trivia' ? t.how : p.id === S.brideId ? 'Wrong answers take {1}. All correct? {B} drinks.' : 'Wrong? Take {1}. Right? {B} drinks.')}</p>`) + timer + mid + extras(foot + swapper + wait),
-      who(p, mine ? `You landed on ${S.tile}` : `${esc(p.name)} landed on ${S.tile}`));
+      who(p, you ? `You landed on ${S.tile}` : `${esc(p.name)} landed on ${S.tile}`));
   }
   const y = card.scrollTop;
   card.innerHTML = html;
@@ -539,7 +608,7 @@ function drawCard() {
     if (focus === 'answer') $('#answer').focus();
     $('#answerform').onsubmit = (e) => { e.preventDefault(); sendAnswer($('#answer').value.trim()); };
   }
-  if (raw?.type === 'trivia' && raw.result?.wrong.includes(me?.id) && !local.buzzed) { local.buzzed = true; navigator.vibrate?.(300); }
+  if (raw?.type === 'trivia' && raw.result?.wrong.includes(me?.id) && !S.one && !local.buzzed) { local.buzzed = true; navigator.vibrate?.(300); }
   if (!card.open) { if (sheet.open) sheet.close(); card.showModal(); } else card.scrollTop = y;
   bombSound(); tick();
 }
@@ -584,12 +653,12 @@ export function raspberry(ctx, secs = 1.5) {
 }
 const noise = (make) => { if (audio?.state === 'running') make(audio); };
 function bombSound() {
-  const c = S?.card, holding = c?.lit && c.holder === me?.id;
-  if (c?.boom && boomed !== S.stepId) { boomed = S.stepId; if (c.holder === me?.id) { noise(raspberry); navigator.vibrate?.([300, 80, 300]); } }
+  const c = S?.card, holding = c?.lit && (S.one || c.holder === me?.id);
+  if (c?.boom && boomed !== S.stepId) { boomed = S.stepId; if (S.one || c.holder === me?.id) { noise(raspberry); navigator.vibrate?.([300, 80, 300]); } }
   if (!holding) { clearTimeout(ticker); ticker = null; return; }
   if (ticker) return;
   const beat = () => {
-    if (!(S?.card?.lit && S.card.holder === me?.id)) { ticker = null; return; }
+    if (!(S?.card?.lit && (S.one || S.card.holder === me?.id))) { ticker = null; return; }
     noise(tickSound);
     ticker = setTimeout(beat, Math.max(160, 800 - elapsed() / 60)); // speeds up with time, without giving away the fuse
   };
@@ -621,10 +690,10 @@ card.addEventListener('close', () => { delete card.dataset.peek; });
 function tick() {
   const el = $('#count'); if (!el || !S) return;
   let text;
-  if (S.card?.type === 'likely') {
+  if (S.card?.at && (S.card.type === 'likely' || S.card.type === 'trivia')) {
     const n = 3 - Math.floor(Math.max(0, elapsed()) / 1000);
-    text = n > 0 ? String(n) : 'Point!';
-    if (n <= 0 && !el.textContent.startsWith('P')) { navigator.vibrate?.(200); el.textContent = text; return redraw(); }
+    text = n > 0 ? String(n) : S.card.type === 'trivia' ? 'Shout!' : 'Point!';
+    if (n <= 0 && el.textContent !== text) { navigator.vibrate?.(200); el.textContent = text; return redraw(); }
   } else {
     if (!S.timer) return;
     const left = Math.ceil(S.timer.secs - (Date.now() + clock - S.timer.at) / 1000);
@@ -653,12 +722,13 @@ function openSheet(which) {
   const y = sheet.scrollTop;
   if (which === 'rules') sheet.innerHTML = `<h2>House rules</h2>${S.rules.length ? `<ul class="folk">${S.rules.map((r) => `<li><span></span><span>${esc(r.text)}<small>By ${esc(r.by)}. ${r.turns} ${r.turns === 1 ? 'turn' : 'turns'} left</small></span>${host ? `<button class="link" data-do="unrule" data-id="${r.id}">Remove</button>` : ''}</li>`).join('')}</ul>` : '<p>None right now. Land on a Rule square to make one.</p>'}<button class="btn" data-do="closesheet">Close</button>`;
   else if (which === 'menu') sheet.innerHTML = `<h2>Players</h2>${folk((p) => brideTag(p, host) + (host && p !== me ? `<button class="link" data-do="askremove" data-id="${p.id}">Remove</button>` : ''))}
-    <p>Late arrivals can still join:</p>${invite()}
-    <div class="acts">${host && S.phase === 'play' && S.waiting !== me?.id ? `<button class="btn" data-do="askskip">Skip ${esc(cur()?.name)}’s turn</button>` : ''}${host && S.phase === 'play' ? '<button class="btn" data-do="askend">End the game</button>' : ''}${host ? '<button class="btn" data-do="askagain">Restart the game</button>' : ''}${me ? '' : '<button class="btn" data-do="joinnow">Join as a player</button>'}<button class="btn" data-do="closesheet">Close</button></div>`;
+    ${!S.one ? `<p>Late arrivals can still join:</p>${invite()}` : S.phase === 'play' ? '<div class="acts" style="margin-bottom:10px"><button class="btn" data-do="add">Add a player</button></div>' : ''}
+    <div class="acts">${host && S.phase === 'play' && (S.one || S.waiting !== me?.id) ? `<button class="btn" data-do="askskip">Skip ${esc(cur()?.name)}’s turn</button>` : ''}${host && S.phase === 'play' ? '<button class="btn" data-do="askend">End the game</button>' : ''}${host ? '<button class="btn" data-do="askagain">Restart the game</button>' : ''}${S.one ? '<button class="btn" data-do="leave">Leave for now (it’s saved)</button>' : ''}${me || S.one ? '' : '<button class="btn" data-do="joinnow">Join as a player</button>'}<button class="btn" data-do="closesheet">Close</button></div>`;
   else if (which === 'bouquet') {
-    if (!me?.bouquet) return sheet.close();
-    sheet.innerHTML = `<h2>Throw your bouquet</h2><p>Been told to drink? Whoever catches it drinks instead.</p><div class="chips">${S.players.filter((p) => p !== me).map((p) => `<button data-do="throw" data-id="${p.id}">${token(p)}<span>${esc(p.name)}</span></button>`).join('')}</div><button class="btn" data-do="closesheet">Keep it</button>`;
+    if (!bouquets().length) return sheet.close();
+    sheet.innerHTML = bouquets().map((from) => `<h2>Throw ${S.one ? `${esc(from.name)}’s` : 'your'} bouquet</h2><p>Been told to drink? Whoever catches it drinks instead.</p><div class="chips">${S.players.filter((p) => p !== from).map((p) => `<button data-do="throw" data-id="${p.id}" data-from="${from.id}">${token(p)}<span>${esc(p.name)}</span></button>`).join('')}</div>`).join('') + '<button class="btn" data-do="closesheet">Keep it</button>';
   }
+  else if (which === 'add') { sheet.innerHTML = `<h2>Add a player</h2><p>They begin at Start and go last in the round.</p>${addForm()}<button class="btn" data-do="closesheet">Cancel</button>`; bindAdd(); }
   else if (which === 'end') { if (S.phase !== 'play') return sheet.close(); sheet.innerHTML = '<h2>End the game now?</h2><p>Everyone sees the final places, then the bride makes her toast.</p><div class="acts"><button class="btn hot" data-do="end">End the game</button><button class="btn" data-do="closesheet">Keep playing</button></div>'; }
   else if (which === 'restart') sheet.innerHTML = '<h2>Restart the game?</h2><p>Everyone goes back to the lobby and the rules are cleared.</p><div class="acts"><button class="btn hot" data-do="again">Restart</button><button class="btn" data-do="closesheet">Keep playing</button></div>';
   else if (which.startsWith('skip:')) {
@@ -717,8 +787,10 @@ document.addEventListener('click', (e) => {
     case 'sips': return act('done', { sips: true });
     case 'pass': return act('pass', { to: id });
     case 'loser': case 'sister': return act(b.dataset.do, { id });
-    case 'bouquet': return openSheet('bouquet');
-    case 'throw': sheet.close(); return act('throw', { id });
+    case 'bouquet': case 'add': return openSheet(b.dataset.do);
+    case 'got': holder = S.waiting; cardKey = ''; card.close(); return render();
+    case 'leave': return leave();
+    case 'throw': sheet.close(); return act('throw', { id, from: b.dataset.from });
     case 'askskip': return cur() && openSheet('skip:' + cur().id);
     case 'askend': return openSheet('end');
     case 'end': sheet.close(); return act('end');
@@ -735,5 +807,6 @@ document.addEventListener('click', (e) => {
   }
 });
 
-const g = new URLSearchParams(location.search).get('g')?.toUpperCase();
-if (/^[A-Z]{4}$/.test(g || '')) enter(g); else render();
+const query = new URLSearchParams(location.search), g = query.get('g')?.toUpperCase();
+if (query.has('one') && savedGame()) enter(ONE);
+else if (/^[A-Z]{4}$/.test(g || '')) enter(g); else render();
