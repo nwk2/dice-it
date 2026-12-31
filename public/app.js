@@ -674,7 +674,7 @@ function bombSound() {
   const beat = () => {
     if (!(S?.card?.lit && (inHand() || S.card.holder === me?.id))) { ticker = null; return; }
     noise(tickSound);
-    ticker = setTimeout(beat, Math.max(160, 800 - elapsed() / 60)); // speeds up with time, without giving away the fuse
+    ticker = setTimeout(beat, Math.max(140, 600 - 460 * elapsed() / (S.card.longest || 20000))); // paced by the longest possible fuse, so it doesn't give away this one
   };
   beat();
 }

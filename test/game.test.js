@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { CARDS, MIX, SIZES, TOKENS, fill } from '../public/cards.js';
-import { newGame, join, act, view, current, makeBoard, waitingFor, dropped, SKIP_AFTER } from '../public/game.js';
+import { newGame, join, act, view, current, makeBoard, waitingFor, dropped, fuse, SKIP_AFTER } from '../public/game.js';
 
 const face = (n) => () => (n - 0.5) / 6;
 const setup = (n = 3, set = {}) => {
@@ -81,9 +81,19 @@ test('never: votes stay hidden until everyone has answered', () => {
   go(s, 'done'); assert.equal(s.turn, 1);
 });
 
+test('the fuse grows with the group, counting only people who are here', () => {
+  assert.deepEqual([2, 4, 12].map((n) => fuse(n)), [[6000, 11000], [7000, 13000], [11000, 21000]]);
+  assert.deepEqual(fuse(4, true), [8750, 16250]);
+  for (const [away, rnd, secs] of [[0, 0, 8], [0, 0.9999, 15], [2, 0, 7]]) {
+    const s = setup(6); land(s, 'bomb');
+    go(s, 'light', {}, { now: 1e6, rnd: () => rnd, online: (id) => +id.slice(1) <= 6 - away });
+    assert.equal(Math.round((s.card.boomAt - 1e6) / 1000), secs);
+  }
+});
+
 test('bomb: pass to anyone, even straight back, right up to the bang', () => {
   const s = setup(), t = 1e6; land(s, 'bomb');
-  go(s, 'light', {}, { now: t, rnd: () => 0.5 }); // blows after 35 seconds
+  go(s, 'light', {}, { now: t, rnd: () => 0.5 }); // 3 players: 6.5 to 12 seconds, so this one blows after 9.25
   assert.equal(s.card.holder, 'p1'); assert.ok(!JSON.stringify(view(s, () => true)).includes('boomAt'));
   by(s, 'p1', 'pass', { to: 'p2' }, { now: t + 200 }); assert.equal(s.card.holder, 'p1');
   by(s, 'p3', 'pass', { to: 'p2' }, { now: t + 2500 }); assert.equal(s.card.holder, 'p1');
@@ -93,7 +103,7 @@ test('bomb: pass to anyone, even straight back, right up to the bang', () => {
   by(s, 'p1', 'pass', { to: 'p3' }, { now: t + 8000 });
   dropped(s, 'p3', (id) => id !== 'p3'); assert.equal(s.card.holder, 'p1');
   s.card.heldAt = t; go(s, 'done', {}, { now: t + 9000 }); assert.equal(s.step, 'tile');
-  by(s, 'p1', 'pass', { to: 'p2' }, { now: t + 35001 }); // a pass that arrives after the bang doesn't count
+  by(s, 'p1', 'pass', { to: 'p2' }, { now: t + 9251 }); // a pass that arrives after the bang doesn't count
   assert.equal(s.card.holder, 'p1'); assert.equal(s.card.boom, true);
   go(s, 'done'); assert.equal(s.turn, 1);
 });
@@ -127,7 +137,7 @@ test('one phone: hands and shouts replace private answers', () => {
   s = one(); s.turn = 1; land(s, 'trivia');
   by(s, 'p2', 'marks', { ids: ['p1'] }); assert.ok(!s.card.result); // not before the shout
   go(s, 'count'); by(s, 'p2', 'marks', { ids: ['p1'] }); assert.deepEqual(s.card.result.wrong, ['p1']); go(s, 'done'); assert.equal(s.turn, 2);
-  s = one(); land(s, 'bomb'); go(s, 'light', {}, { now: 1e6 }); go(s, 'done', {}, { now: 1e6 + 9000 }); assert.equal(s.step, 'tile');
+  s = one(); land(s, 'bomb'); go(s, 'light', {}, { now: 1e6 }); go(s, 'done', {}, { now: 1e6 + 6000 }); assert.equal(s.step, 'tile');
   go(s, 'done', {}, { now: 1e6 + 60000 }); assert.equal(s.turn, 1);
 });
 

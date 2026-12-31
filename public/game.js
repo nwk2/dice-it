@@ -11,6 +11,12 @@ export const newGame = (code) => ({
   rules: [], sisters: null, winner: null, notice: null, flash: null, nextId: 1,
 });
 
+// Shortest and longest fuse in ms: 7 to 13 seconds for 4 people. It grows with the group, and passing one phone by hand gets a quarter longer.
+export function fuse(people, one) {
+  const k = one ? 1250 : 1000;
+  return [(5 + people / 2) * k, (9 + people) * k];
+}
+
 const clean = (v, max) => (typeof v === 'string' ? v.replace(/\s+/g, ' ').trim().slice(0, max) : '');
 const find = (s, id) => s.players.find((p) => p.id === id);
 const nth = (n) => n + (['th', 'st', 'nd', 'rd'][n % 100 > 10 && n % 100 < 14 ? 0 : n % 10] || 'th');
@@ -272,7 +278,8 @@ function run(s, pid, msg, { online = () => true, rnd = Math.random, now = Date.n
     case 'light':
       if (!mine) return 'It’s not your turn.';
       if (stale || c?.type !== 'bomb' || c.at) return null;
-      Object.assign(c, { at: now, boomAt: now + 20000 + Math.floor(rnd() * 30000), holder: pid, from: null, heldAt: now, passes: 0 });
+      const [min, max] = fuse(s.players.filter((p) => online(p.id)).length, s.one);
+      Object.assign(c, { at: now, boomAt: now + min + Math.floor(rnd() * (max - min)), longest: max, holder: pid, from: null, heldAt: now, passes: 0 });
       return null;
     case 'pass':
       if (stale || c?.type !== 'bomb' || !c.boomAt || c.holder !== pid) return null; // too late, or not holding it
